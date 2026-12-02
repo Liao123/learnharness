@@ -1,0 +1,1 @@
+raise RuntimeError("故意失败，观察退出码")

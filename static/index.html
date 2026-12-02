@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8">
+  <title>learnCodex Agent</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box
+    }
+
+    body {
+      font-family: system-ui, "Microsoft YaHei", sans-serif;
+      max-width: 1100px;
+      margin: 32px auto;
+      padding: 0 20px;
+      background: #f6f8fb;
+      color: #223047;
+      line-height: 1.7
+    }
+
+    h1 {
+      margin-bottom: 4px
+    }
+
+    h2 {
+      font-size: 21px
+    }
+
+    h3 {
+      margin: 0;
+      font-size: 18px
+    }
+
+    p {
+      margin: 8px 0
+    }
+
+    .muted,
+    small {
+      color: #64748b
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 115px;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 14px;
+      font: inherit;
+      background: white
+    }
+
+    button {
+      border: 0;
+      background: #245ce0;
+      color: white;
+      border-radius: 8px;
+      padding: 10px 22px;
+      font: inherit;
+      cursor: pointer;
+      margin: 12px 0
+    }
+
+    button:disabled {
+      opacity: .5;
+      cursor: default
+    }
+
+    .panel,
+    .card {
+      background: white;
+      border: 1px solid #dce3ec;
+      border-radius: 12px;
+      padding: 20px;
+      margin: 14px 0
+    }
+
+    .card {
+      border-left: 4px solid #527ce3
+    }
+
+    .control {
+      border-left-color: #d69522
+    }
+
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap
+    }
+
+    .badge {
+      background: #edf2ff;
+      border-radius: 6px;
+      padding: 3px 10px;
+      font-size: 13px
+    }
+
+    .pair {
+      display: grid;
+      grid-template-columns: 190px minmax(0, 1fr);
+      gap: 8px;
+      border-top: 1px solid #eef1f6;
+      padding: 10px 0
+    }
+
+    .pair strong {
+      font-size: 14px
+    }
+
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      background: #f5f7fa;
+      padding: 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin: 6px 0
+    }
+
+    code {
+      color: #2456b5
+    }
+
+    summary {
+      cursor: pointer;
+      color: #526582
+    }
+
+    details {
+      margin-top: 12px
+    }
+
+    .answer {
+      white-space: pre-wrap
+    }
+
+    .flow {
+      color: #53657d;
+      font-size: 14px
+    }
+
+    @media(max-width:650px) {
+      .pair {
+        grid-template-columns: 1fr
+      }
+
+      .panel,
+      .card {
+        padding: 14px
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    // 中文标签用于阅读；保留英文名，方便对照 Python 和 SDK 字段。
+    const toolNames = { list_files: "列出文件", search_code: "搜索代码", read_file: "读取文件", write_file: "创建文件", replace_text: "精确修改", run_command: "运行脚本" };
+    const statusNames = { queued: "准备中", waiting_model: "等待模型", running_tool: "处理工具请求", completed: "已完成", cancelled: "已取消", failed: "失败", timeout: "达到运行上限" };
+    const criterionStatusNames = {
+      "待验证": "待验证",
+      "通过": "已通过",
+      "失败": "验证失败",
+      "证据不足": "证据不足",
+    };
+    function AcceptanceCriteria({ items }) {
+      if (!items?.length) return null;
+      return <section className="panel">
+        <h2>验收条件</h2>
+        <p className="muted">这些状态由测试结果更新，不是模型口头声明。</p>
+        {items.map(criterion => <div className="card" key={criterion.id}>
+          <div className="row">
+            <h3>{criterion.id}</h3>
+            <span className="badge">{criterionStatusNames[criterion.status] || criterion.status}</span>
+          </div>
+          <Field label="验收要求 · description" value={criterion.description} />
+          <Field label="关联测试 · test_name" value={criterion.test_name || "尚未关联测试"} />
+        </div>)}
+      </section>;
+    }
+    const argNames = { path: "文件路径", start_line: "开始行", end_line: "结束行", keyword: "搜索关键词", content: "写入内容", old_text: "替换前文本", new_text: "替换后文本", timeout_seconds: "超时秒数", name: "名称", checks: "检查列表" };
+    const show = value => value == null ? "未提供" : typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    function Field({ label, value }) { return <div className="pair"><strong>{label}</strong><div className="answer">{show(value)}</div></div> }
+    function ToolCard({ item, index }) {
+      const control = item.tool === "控制器";
+      let result = null;
+      try { result = JSON.parse(item.result_preview) } catch (_) { }
+      return <article className={"card " + (control ? "control" : "")}>
+        <div className="row"><h3>{control ? "控制器介入" : `工具步骤 ${item.step} · ${toolNames[item.tool] || item.tool}`}</h3><span className="badge">{item.status || "处理中"}</span></div>
+        {control ? <><Field label="拦截原因" value={item.reason} /><Field label="要求继续执行" value={`${toolNames[item.required_action] || item.required_action}（${item.required_action}）`} /></> : <>
+          <p className="flow">{index === 0 ? "开始收集任务证据" : "承接前面的调查结果"} → 选择工具 → 程序执行 → 结果回传模型</p>
+          <Field label="前因 · observation" value={item.observation} />
+          <Field label="目的 · purpose" value={item.purpose} />
+          <Field label="明确选择 · tool" value={`${toolNames[item.tool] || item.tool}（${item.tool}）`} />
+          <small>模型返回的 tool_calls[].function.name 指定工具；后端把它记录为 tool。purpose 是说明用途，不负责选择工具。</small>
+          <Field label="预期证据 · expected_evidence" value={item.expected_evidence} />
+          <details open><summary>实际执行参数 · arguments</summary>{Object.entries(item.arguments || {}).map(([key, value]) => <Field key={key} label={`${argNames[key] || key} · ${key}`} value={value} />)}</details>
+          <Field label="执行结果" value={item.status === "执行中" ? "等待工具返回" : item.is_duplicate ? "重复请求被拦截，未再次执行" : item.ok ? "执行成功" : "执行失败"} />
+          {item.error && <Field label="错误原因 · error" value={item.error} />}
+          {item.result_preview && <details open><summary>返回证据预览 · result_preview</summary><pre>{result ? show(result.content ?? result) : item.result_preview}</pre><small>只展示最多 500 字符的记录预览，可能不完整；返回模型的结果与页面预览不同。</small></details>}
+          {item.new_facts?.length > 0 && <Field label="本步报告的事实 · new_facts" value={item.new_facts} />}
+          {item.updated_hypotheses != null && <Field label="待验证判断 · hypotheses" value={item.updated_hypotheses} />}
+          <p className="muted">{item.duration_ms != null ? `处理耗时 ${item.duration_ms} ms` : "处理中"}{item.result_length != null ? ` · 返回 JSON 文本长度 ${item.result_length} 字符` : ""}</p>
+        </>}
+        <details><summary>开发调试：查看原始记录 JSON</summary><pre>{JSON.stringify(item, null, 2)}</pre></details>
+      </article>
+    }
+    function App() {
+      const [records, setRecords] = React.useState([]);
+      const [q, setQ] = React.useState('请帮我分析这个项目是如何工作的');
+      const [data, setData] = React.useState(null);
+      const [loading, setLoading] = React.useState(false);
+      const [modelWaiting, setModelWaiting] = React.useState(false);
+      const [modelRound, setModelRound] = React.useState(0);
+      const [modelDuration, setModelDuration] = React.useState(null);
+      const [taskId, setTaskId] = React.useState(null);
+      const [taskStatus, setTaskStatus] = React.useState("queued");
+      async function ask() {
+        setModelWaiting(false);
+        setModelRound(0);
+        setModelDuration(null); const newTaskId = crypto.randomUUID(); setTaskId(newTaskId);
+        setTaskStatus("queued");
+
+        setLoading(true);
+        setData(null);
+        setRecords([]);
+
+        try {
+          const response = await fetch("/api/ask", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question: q, task_id: newTaskId }),
+          });
+
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+
+          function handleLine(line) {
+            if (!line.trim()) return;
+
+            const event = JSON.parse(line);
+
+            if (event.type === "status") {
+              setTaskStatus(event.status);
+            } else if (event.type === "control_intervention") {
+              setRecords(previous => [
+                ...previous,
+                {
+                  step: `control-${previous.length + 1}`,
+                  tool: "控制器",
+                  status: "已拦截",
+                  reason: event.reason,
+                  required_action: event.required_action,
+                },
+              ]);
+
+            } else if (event.type === "model_started") {
+              setModelWaiting(true);
+              setModelRound(event.round);
+              setModelDuration(null);
+
+            } else if (event.type === "model_finished") {
+              setModelWaiting(false);
+              setModelDuration(event.duration_ms);
+
+            } else if (event.type === "tool_started") {
+              // 保留你现在的工具开始处理代码。
+              // 先显示一条执行中的记录。
+              setRecords(previous => [...previous, event.record]);
+
+            } else if (event.type === "tool_result") {
+              // 用相同步号找到开始记录，替换成完整结果。
+              setRecords(previous => {
+                const exists = previous.some(
+                  item => item.step === event.record.step
+                );
+
+                if (!exists) {
+                  // 参数解析失败时可能没有开始事件，直接补上结果。
+                  return [...previous, event.record];
+                }
+
+                return previous.map(item =>
+                  item.step === event.record.step
+                    ? event.record
+                    : item
+                );
+              });
+
+            } else if (event.type === "finished") {
+              setData({
+                answer: event.answer,
+                state: event.state,
+              });
+
+            } else if (event.type === "cancelled") {
+              setTaskStatus("cancelled");
+              setModelWaiting(false);
+              setData({ answer: event.message || "任务已取消" });
+            } else if (event.type === "error") {
+              throw new Error(event.message);
+            }
+          }
+
+          while (true) {
+            const { value, done } = await reader.read();
+
+            if (done) {
+              buffer += decoder.decode();
+              break;
+            }
+
+            buffer += decoder.decode(value, { stream: true });
+
+            // 一个网络片段不一定是一条完整 JSON，需要先缓存再按行拆。
+            const lines = buffer.split("\n");
+            buffer = lines.pop();
+
+            for (const line of lines) {
+              handleLine(line);
+            }
+          }
+
+          // 处理末尾可能没有换行的事件。
+          if (buffer.trim()) {
+            handleLine(buffer);
+          }
+        } catch (error) {
+          setTaskStatus("failed");
+          setModelWaiting(false);
+          setData({ answer: `请求失败：${error.message}` });
+        } finally {
+          setLoading(false);
+          setModelWaiting(false);
+        }
+      }
+      async function cancelTask() {
+        if (!taskId) return;
+        await fetch(`/api/cancel/${taskId}`, { method: "POST" });
+      }
+      return <>
+        <h1>Agent 调查工作台</h1>
+        <p className="muted">按顺序看清：为什么继续、选了哪个工具、传了什么参数、获得了什么证据。</p>
+        <section className="panel">
+          <label htmlFor="question"><strong>任务描述</strong></label>
+          <textarea id="question" value={q} onChange={e => setQ(e.target.value)} />
+          <div className="row"><button onClick={loading ? cancelTask : ask} disabled={!loading && !q.trim()}>{loading ? "停止调查" : "开始调查"}</button><span className="badge">{modelRound === 0 && !loading ? "等待提交任务" : statusNames[taskStatus] || taskStatus}</span></div>
+          {modelRound > 0 && <p className="muted">模型第 {modelRound} 轮 · {modelWaiting ? "正在等待模型返回下一步动作……" : modelDuration != null ? `最近一轮请求耗时 ${(modelDuration / 1000).toFixed(2)} 秒` : "请求结束"}</p>}
+        </section>
+        <h2>调查与执行过程</h2>
+        <p className="muted">模型说明是简短的行动摘要，不是内部完整思维；事实与假设也需要结合工具证据核对。</p>
+        {!records.length && <div className="panel muted">{loading ? "等待模型选择第一个工具。" : "提交任务后，这里会逐步显示工具选择、参数和结果。"}</div>}
+        {records.map((item, index) => <ToolCard key={item.step} item={item} index={index} />)}
+        {data && <><AcceptanceCriteria items={data.state?.acceptance_criteria} /><section className="panel"><h2>最终答复</h2><div className="answer">{data.answer}</div>{data.state && <><h3>累计调查状态</h3><Field label="累计事实 · facts" value={data.state.facts} /><Field label="待验证假设 · hypotheses" value={data.state.hypotheses} /><Field label="停止原因 · stop_reason" value={data.state.stop_reason} /><details><summary>开发调试：完整 AgentState</summary><pre>{JSON.stringify(data.state, null, 2)}</pre></details></>}</section></>}
+      </>
+    };
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+
+</html>
